@@ -10,9 +10,14 @@ import booking.PatientSearchCriteria;
 import booking.RepetitionRule;
 import booking.Specialty;
 import booking.TimeInterval;
+import calendar.CalendarExportException;
+import calendar.CalendarExportType;
 import csv.CsvException;
 import csv.ImportResult;
 import persistence.PersistenceException;
+import resource.Resource;
+import resource.ResourceAllocation;
+import resource.ResourceRequirement;
 
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -67,6 +72,8 @@ public class ClinicCLI {
             out.println("6. List professionals and services");
             out.println("7. Cancel appointment");
             out.println("8. Reschedule appointment");
+            out.println("9. Export appointments to a calendar file (.ics)");
+            out.println("10. List resources and allocations");
             out.println("0. Exit");
             String choice = ask("Choice: ");
             if (choice == null || choice.equals("0")) {
@@ -83,6 +90,8 @@ public class ClinicCLI {
                     case "6" -> listReferenceData();
                     case "7" -> cancelAppointment();
                     case "8" -> rescheduleAppointment();
+                    case "9" -> exportCalendar();
+                    case "10" -> listResources();
                     default -> out.println("Please choose a number from the menu.");
                 }
             } catch (BookingException e) {
@@ -90,6 +99,8 @@ public class ClinicCLI {
             } catch (AvailabilityException e) {
                 out.println("ERROR: " + e.getCode());
             } catch (CsvException e) {
+                out.println("ERROR: " + e.getCode());
+            } catch (CalendarExportException e) {
                 out.println("ERROR: " + e.getCode());
             } catch (DateTimeParseException e) {
                 out.println("ERROR: INVALID_INPUT (dates are yyyy-MM-dd, times are HH:mm)");
@@ -168,6 +179,74 @@ public class ClinicCLI {
         out.println("CONFIRMED: " + appointment.getAppointmentId() + "  " + patient.getFirstName() + " "
                 + patient.getLastName() + " with " + describe(professional) + ", " + service.getName() + ", "
                 + format(appointment.getInterval()));
+        List<ResourceAllocation> allocated = context.getResourceService().getAllocations(appointment.getAppointmentId());
+        if (!allocated.isEmpty()) {
+            out.println("  resources allocated: " + joined(allocated));
+        }
+    }
+
+    /** iCalendar export (Iteration III): by professional, patient or referral type, from today or a start date. */
+    void exportCalendar() {
+        String kind = require("Export by 1) professional, 2) patient or 3) referral type: ");
+        CalendarExportType type;
+        String value;
+        switch (kind) {
+            case "1" -> {
+                HealthcareProfessional professional = chooseProfessional(false);
+                if (professional == null) {
+                    return;
+                }
+                type = CalendarExportType.PROFESSIONAL;
+                value = professional.getProfessionalId();
+            }
+            case "2" -> {
+                Patient patient = choosePatient();
+                if (patient == null) {
+                    return;
+                }
+                type = CalendarExportType.PATIENT;
+                value = patient.getPatientId();
+            }
+            case "3" -> {
+                type = CalendarExportType.REFERRAL_TYPE;
+                value = require("Referral type (requested specialty, e.g. Cardiology): ");
+            }
+            default -> throw new IllegalArgumentException("choose 1, 2 or 3");
+        }
+        String start = ask("Start date (yyyy-MM-dd, leave blank for today): ");
+        LocalDate startDate = start == null || start.isBlank() ? null : LocalDate.parse(start);
+        Path path = Paths.get(require("Calendar file to write (.ics): "));
+        int count = context.getCalendarExport().exportAppointments(type, value, startDate, path);
+        out.println("EXPORTED: " + count + " appointment(s) written to " + path);
+    }
+
+    void listResources() {
+        out.println("Resources:");
+        for (Resource r : context.getResourceService().getResources()) {
+            out.println("  " + r.getResourceId() + "  " + r.getName() + " (" + r.getType() + ", capacity "
+                    + r.getCapacity() + ")");
+        }
+        out.println("Service requirements:");
+        for (Service s : context.getServices().getAllServices()) {
+            List<ResourceRequirement> needs = context.getResourceService().getRequirements(s.getServiceId());
+            out.println("  " + s.getServiceId() + "  " + s.getName() + ": " + (needs.isEmpty() ? "none" : joined(needs)));
+        }
+        out.println("Allocations:");
+        for (Appointment a : context.getAppointments().getAll()) {
+            List<ResourceAllocation> allocated = context.getResourceService().getAllocations(a.getAppointmentId());
+            if (!allocated.isEmpty()) {
+                out.println("  " + a.getAppointmentId() + "  " + a.getStatus() + "  " + format(a.getInterval()) + "  "
+                        + joined(allocated));
+            }
+        }
+    }
+
+    private static String joined(List<?> items) {
+        StringBuilder text = new StringBuilder();
+        for (Object item : items) {
+            text.append(text.length() == 0 ? "" : ", ").append(item);
+        }
+        return text.toString();
     }
 
     void importCsv() {
