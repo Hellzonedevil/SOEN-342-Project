@@ -38,6 +38,12 @@ public class InMemoryBookingCatalog implements BookingCatalog {
         return s == null ? 0 : s.getDurationMinutes();
     }
 
+    @Override
+    public String getServiceName(String serviceId) {
+        Service s = services.findService(serviceId);
+        return s == null ? serviceId : s.getName();
+    }
+
     /** Referrals (C3) are designed but not part of the Iteration II PoC, so no referral can be eligible yet. */
     @Override
     public boolean referralIsEligible(String referralId, String patientId, String professionalId, String serviceId) {
