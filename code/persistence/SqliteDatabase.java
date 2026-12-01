@@ -77,7 +77,23 @@ public class SqliteDatabase implements AutoCloseable {
                     + "status TEXT NOT NULL CHECK (status IN ('CONFIRMED', 'CANCELLED')), "
                     + "CHECK (starts_at < ends_at))",
             "CREATE INDEX IF NOT EXISTS appointment_professional_time "
-                    + "ON appointment(professional_id, status, starts_at, ends_at)"
+                    + "ON appointment(professional_id, status, starts_at, ends_at)",
+            // Iteration III resources: Single Table Inheritance for Room, Equipment and HumanResourceRole
+            "CREATE TABLE IF NOT EXISTS resource ("
+                    + "resource_id TEXT PRIMARY KEY, resource_type TEXT NOT NULL "
+                    + "CHECK (resource_type IN ('ROOM', 'EQUIPMENT', 'HUMAN_ROLE')), name TEXT NOT NULL, "
+                    + "capacity INTEGER NOT NULL CHECK (capacity > 0), "
+                    + "room_number TEXT, equipment_type TEXT, role_name TEXT)",
+            "CREATE TABLE IF NOT EXISTS resource_requirement ("
+                    + "service_id TEXT NOT NULL REFERENCES service(service_id), "
+                    + "resource_id TEXT NOT NULL REFERENCES resource(resource_id), "
+                    + "quantity INTEGER NOT NULL CHECK (quantity > 0), PRIMARY KEY (service_id, resource_id))",
+            "CREATE TABLE IF NOT EXISTS resource_allocation ("
+                    + "allocation_id TEXT PRIMARY KEY, "
+                    + "appointment_id TEXT NOT NULL REFERENCES appointment(appointment_id), "
+                    + "resource_id TEXT NOT NULL REFERENCES resource(resource_id), "
+                    + "quantity INTEGER NOT NULL CHECK (quantity > 0), UNIQUE (appointment_id, resource_id))",
+            "CREATE INDEX IF NOT EXISTS resource_allocation_resource ON resource_allocation(resource_id)"
         };
         try (Statement statement = connection.createStatement()) {
             for (String sql : statements) {

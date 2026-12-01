@@ -11,13 +11,20 @@ public class BookingService {
     private final AvailabilityPort availability;
     private final BookingCatalog catalog;
     private final BookingAuditLog auditLog;
+    private final ResourcePort resources;
 
     public BookingService(PatientRepository patients, AppointmentRepository appointments, AvailabilityPort availability, BookingCatalog catalog, BookingAuditLog auditLog) {
+        this(patients, appointments, availability, catalog, auditLog, ResourcePort.NO_RESOURCES);
+    }
+
+    /** Iteration III: the resource module checks and allocates the rooms, equipment and staff roles a service needs. */
+    public BookingService(PatientRepository patients, AppointmentRepository appointments, AvailabilityPort availability, BookingCatalog catalog, BookingAuditLog auditLog, ResourcePort resources) {
         this.patients = patients;
         this.appointments = appointments;
         this.availability = availability;
         this.catalog = catalog;
         this.auditLog = auditLog;
+        this.resources = resources == null ? ResourcePort.NO_RESOURCES : resources;
     }
 
     // C1: read-only patient search. Basically the Caller is assumed to be an authorized clinic staff
@@ -34,7 +41,8 @@ public class BookingService {
         List<TimeInterval> candidates = availability.findAvailableSlots(professionalId, serviceId, requestedPeriod);
         List<TimeInterval> result = new ArrayList<>();
         for (TimeInterval slot : candidates) {
-            if (slot != null && !appointments.hasConflict(professionalId, slot)) {
+            if (slot != null && !appointments.hasConflict(professionalId, slot)
+                    && resources.isAvailable(serviceId, slot, null)) {
                 result.add(slot);
             }
         }
@@ -67,8 +75,13 @@ public class BookingService {
         if (!availability.isAvailable(professionalId, serviceId, proposed) || appointments.hasConflict(professionalId, proposed)) {
             throw new BookingException("SLOT_UNAVAILABLE");
         }
+        // Iteration III: every room, equipment and staff role required by the service must also be free
+        if (!resources.isAvailable(serviceId, proposed, null)) {
+            throw new BookingException("RESOURCE_UNAVAILABLE");
+        }
 
         Appointment booked = appointments.create(patient, professionalId, serviceId, proposed, referralId);
+        resources.allocate(booked);
         auditLog.recordBooked(booked.getAppointmentId());
         return booked;
     }
@@ -103,6 +116,10 @@ public class BookingService {
         TimeInterval proposed = new TimeInterval(newStartsAt, newStartsAt.plusMinutes(durationMinutes));
         if (!availability.isAvailable(appointment.getProfessionalId(), appointment.getServiceId(), proposed) || appointments.hasConflict(appointment.getProfessionalId(), proposed, appointment.getAppointmentId())) {
             throw new BookingException("SLOT_UNAVAILABLE");
+        }
+        // the allocations follow the appointment, so its own allocations are ignored in the check
+        if (!resources.isAvailable(appointment.getServiceId(), proposed, appointmentId)) {
+            throw new BookingException("RESOURCE_UNAVAILABLE");
         }
         appointments.reschedule(appointmentId, proposed);
         auditLog.recordRescheduled(appointmentId);

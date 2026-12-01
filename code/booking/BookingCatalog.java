@@ -8,4 +8,9 @@ public interface BookingCatalog extends ServiceDurationProvider {
     boolean serviceExists(String serviceId);
     boolean requiresReferral(String serviceId);
     boolean referralIsEligible(String referralId, String patientId, String professionalId, String serviceId);
+
+    /** Iteration III: display name of a service (used by the calendar export). Defaults to the identifier. */
+    default String getServiceName(String serviceId) {
+        return serviceId;
+    }
 }
