@@ -30,6 +30,8 @@ For an in-memory setup, instantiate `new AppContext()` as the existing examples 
 java -cp "out:target/dependency/*" booking.AvailabilityServiceTest
 java -cp "out:target/dependency/*" csv.CsvImportExportTest
 java -cp "out:target/dependency/*" app.ClinicCLITest
+java -cp "out:target/dependency/*" resource.ResourceAllocationTest
+java -cp "out:target/dependency/*" calendar.CalendarExportTest
 ```
 
 **Quick demo** (menu numbers in brackets): import `data/availability_sample.csv` [4] -> list professionals and services [6] ->
@@ -68,3 +70,45 @@ When it comes to member 3 (CSV import/export, CLI and integration):
 - Small integration changes in `booking`: `bookAppointment` no longer takes `endsAt`, `BookingCatalog` lost
   `locationExists` and extends `ServiceDurationProvider`, and `HealthcareProfessional` has an optional `Specialty`
   so the CSV specialty column survives an import/export round trip.
+
+## Iteration III – resource allocation and iCalendar export (Member 3)
+
+**Resource allocation (`resource` package).** The clinic uses a predefined list of resources, seeded by `AppContext.seedDemoData()`:
+
+| Resource | Type | Capacity |
+|---|---|---|
+| RES-1 Examination room 1 | Room | 1 |
+| RES-2 Procedure room | Room | 1 |
+| RES-3 ECG machine | Equipment | 1 |
+| RES-4 Portable X-ray unit | Equipment | 1 |
+| RES-5 Nurse | Human resource role (not a named person) | 2 at the same time |
+
+Some services require resources:
+- `SRV-2` Cardiology consultation needs the ECG machine x1 and a Nurse x1.
+- `SRV-3` Orthopedic assessment needs the X-ray unit x1.
+- `SRV-5` Minor procedure (45 min) needs the Procedure room x1 and a Nurse x2.
+
+How it works:
+- `BookingService` asks the `ResourcePort` interface (implemented by `ResourceAllocationService`) whether every required resource is free. It does this after the schedule and the professional's own bookings are checked. A busy resource gives `RESOURCE_UNAVAILABLE` and nothing is created. Otherwise the resources are allocated to the new appointment.
+- Rescheduling re-checks the resources and ignores the appointment's own allocations. Cancelling frees them; the allocation rows are kept as history.
+- Searching for available times (`findAvailableSlots`) leaves out times when a required resource is full.
+- Intervals are half-open, so 09:00-09:30 and 09:30-10:00 do not overlap (OCL constraints 5 and 6 in `artifacts/OCL`).
+- Persistence uses three SQLite tables, created in `SqliteDatabase`:
+  - `resource`: Single Table Inheritance for Room, Equipment and HumanResourceRole
+  - `resource_requirement`
+  - `resource_allocation`
+
+**iCalendar export (`calendar` package).** Menu option 9 exports booked appointments to an `.ics` file that Google Calendar, Apple Calendar or Outlook can import.
+- Selection: by professional, by patient, or by referral type (the specialty the referral requests).
+- Dates: appointments from today, or from a start date you give.
+- Cancelled appointments are never exported.
+- Confidentiality: no RAMQ or insurance numbers, dates of birth, phone numbers, clinical reasons or diagnoses. A professional's calendar also leaves out patient names.
+- Gateway pattern: `CalendarExportService` builds `CalendarEvent` value objects and hands them to the `CalendarGateway` interface. `IcsCalendarGateway` is the only class that knows the iCalendar (RFC 5545) format. It writes UTC times, escapes text and folds lines at 75 octets. No extra library is needed; switching to iCal4j would only replace this class.
+- Errors: `INVALID_EXPORT_CRITERIA`, `PROFESSIONAL_NOT_FOUND`, `PATIENT_NOT_FOUND`, `CANNOT_WRITE_FILE`.
+
+**Quick demo** (menu numbers in brackets):
+1. Import `data/availability_sample.csv` [4].
+2. Book "Lavoie" with `PRO-2` (Dr. Marc Bouchard), `SRV-2`, `2026-11-02 10:00` [3]. The confirmation lists the allocated ECG machine and Nurse.
+3. List resources and allocations [10].
+4. Export `PRO-2`'s calendar from `2026-11-01` to `marc.ics` [9, then 1]. Then export Lavoie's own calendar [9, then 2] and compare: only the patient's calendar shows her name.
+
