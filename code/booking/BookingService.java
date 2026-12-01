@@ -100,6 +100,19 @@ public class BookingService {
         return appointments.findById(appointmentId);
     }
 
+    /** Records the patient's arrival so the assigned professional can conduct a consultation. */
+    public Appointment registerArrival(String appointmentId) {
+        Appointment appointment = appointments.findById(appointmentId);
+        if (appointment == null) {
+            throw new BookingException("APPOINTMENT_NOT_FOUND");
+        }
+        if (!"CONFIRMED".equals(appointment.getStatus())) {
+            throw new BookingException("APPOINTMENT_NOT_ARRIVING");
+        }
+        appointments.markArrived(appointmentId);
+        return appointments.findById(appointmentId);
+    }
+
     /** Moves a confirmed appointment only when its new interval remains available. */
     public Appointment rescheduleAppointment(String appointmentId, LocalDateTime newStartsAt) {
         Appointment appointment = appointments.findById(appointmentId);
