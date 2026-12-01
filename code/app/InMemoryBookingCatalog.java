@@ -2,6 +2,8 @@ package app;
 
 import booking.BookingCatalog;
 import booking.ProfessionalRepository;
+import booking.HealthcareProfessional;
+import referral.ReferralRepository;
 
 /**
  * Adapter that answers BookingService's catalog questions from the in-memory repositories.
@@ -10,10 +12,17 @@ import booking.ProfessionalRepository;
 public class InMemoryBookingCatalog implements BookingCatalog {
     private final ProfessionalRepository professionals;
     private final ServiceCatalog services;
+    private final ReferralRepository referrals;
 
     public InMemoryBookingCatalog(ProfessionalRepository professionals, ServiceCatalog services) {
+        this(professionals, services, null);
+    }
+
+    public InMemoryBookingCatalog(ProfessionalRepository professionals, ServiceCatalog services,
+            ReferralRepository referrals) {
         this.professionals = professionals;
         this.services = services;
+        this.referrals = referrals;
     }
 
     @Override
@@ -44,9 +53,15 @@ public class InMemoryBookingCatalog implements BookingCatalog {
         return s == null ? serviceId : s.getName();
     }
 
-    /** Referrals (C3) are designed but not part of the Iteration II PoC, so no referral can be eligible yet. */
     @Override
     public boolean referralIsEligible(String referralId, String patientId, String professionalId, String serviceId) {
-        return false;
+        if (referrals == null || referralId == null) {
+            return false;
+        }
+        app.Service service = services.findService(serviceId);
+        HealthcareProfessional professional = professionals.findById(professionalId);
+        referral.Referral referral = referrals.findById(referralId);
+        return referral != null && service != null && professional != null
+                && referral.isEligibleFor(patientId, service, professional);
     }
 }
