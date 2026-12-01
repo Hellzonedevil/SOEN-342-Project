@@ -10,14 +10,24 @@ import booking.PatientSearchCriteria;
 import booking.RepetitionRule;
 import booking.Specialty;
 import booking.TimeInterval;
+import consultation.Consultation;
 import calendar.CalendarExportException;
 import calendar.CalendarExportType;
 import csv.CsvException;
 import csv.ImportResult;
 import persistence.PersistenceException;
+import referral.Priority;
+import referral.ReferrerRef;
+import referral.Referral;
+import referral.ReferralSummary;
+import referral.ReferralStatus;
 import resource.Resource;
 import resource.ResourceAllocation;
 import resource.ResourceRequirement;
+import waitlist.CancellationResult;
+import waitlist.OfferOutcome;
+import waitlist.WaitlistCandidate;
+import waitlist.WaitlistStatus;
 
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -74,6 +84,18 @@ public class ClinicCLI {
             out.println("8. Reschedule appointment");
             out.println("9. Export appointments to a calendar file (.ics)");
             out.println("10. List resources and allocations");
+            out.println("11. Register patient arrival");
+            out.println("12. List arrived appointments");
+            out.println("13. Record consultation");
+            out.println("14. Issue referral");
+            out.println("15. Update referral status");
+            out.println("16. Request waitlist placement");
+            out.println("17. Change waitlist priority");
+            out.println("18. View waitlist candidates");
+            out.println("19. View eligible patients after cancellation");
+            out.println("20. Record phone offer outcome");
+            out.println("21. Remove declined waitlist entry");
+            out.println("22. List patient referrals");
             out.println("0. Exit");
             String choice = ask("Choice: ");
             if (choice == null || choice.equals("0")) {
@@ -92,6 +114,18 @@ public class ClinicCLI {
                     case "8" -> rescheduleAppointment();
                     case "9" -> exportCalendar();
                     case "10" -> listResources();
+                    case "11" -> registerArrival();
+                    case "12" -> listArrivedAppointments();
+                    case "13" -> recordConsultation();
+                    case "14" -> issueReferral();
+                    case "15" -> updateReferralStatus();
+                    case "16" -> requestWaitlistPlacement();
+                    case "17" -> changeWaitlistPriority();
+                    case "18" -> viewWaitlist();
+                    case "19" -> viewEligibleWaitlist();
+                    case "20" -> recordPhoneOffer();
+                    case "21" -> removeWaitlistEntry();
+                    case "22" -> listReferrals();
                     default -> out.println("Please choose a number from the menu.");
                 }
             } catch (BookingException e) {
@@ -270,8 +304,196 @@ public class ClinicCLI {
         if (appointment == null) {
             return;
         }
-        Appointment cancelled = context.getBookingService().cancelAppointment(appointment.getAppointmentId());
-        out.println("CANCELLED: " + cancelled.getAppointmentId());
+        String reason = ask("Cancellation reason (optional): ");
+        CancellationResult result = context.getCancellationService()
+                .cancelAppointment(appointment.getAppointmentId(), reason);
+        out.println("CANCELLED: " + result.getAppointment().getAppointmentId());
+        if (result.getReason() != null) {
+            out.println("  reason: " + result.getReason());
+        }
+        printCandidates(result.getCandidates());
+    }
+
+    void registerArrival() {
+        Appointment appointment = chooseAppointment();
+        if (appointment == null) {
+            return;
+        }
+        Appointment arrived = context.getBookingService().registerArrival(appointment.getAppointmentId());
+        out.println("ARRIVED: " + arrived.getAppointmentId());
+    }
+
+    void listArrivedAppointments() {
+        HealthcareProfessional professional = chooseProfessional(false);
+        if (professional == null) {
+            return;
+        }
+        LocalDate date = LocalDate.parse(require("Date (yyyy-MM-dd): "));
+        List<Appointment> arrived = context.getConsultationService()
+                .listArrivedAppointments(professional.getProfessionalId(), date);
+        if (arrived.isEmpty()) {
+            out.println("No arrived appointments for that professional and date.");
+            return;
+        }
+        for (Appointment appointment : arrived) {
+            out.println("  " + appointment.getAppointmentId() + "  "
+                    + appointment.getPatient().getFirstName() + " " + appointment.getPatient().getLastName()
+                    + "  " + format(appointment.getInterval()));
+        }
+    }
+
+    void recordConsultation() {
+        HealthcareProfessional professional = chooseProfessional(false);
+        if (professional == null) {
+            return;
+        }
+        String appointmentId = require("Arrived appointment ID: ");
+        String observations = require("Observations: ");
+        String diagnosis = ask("Diagnosis (optional): ");
+        String treatment = ask("Treatment recommendations (optional): ");
+        boolean followUp = parseBoolean(require("Follow-up required (Y/N): "));
+        String notes = ask("Additional notes (optional): ");
+        Consultation consultation = context.getConsultationService().recordConsultation(appointmentId,
+                professional.getProfessionalId(), observations, diagnosis, treatment, followUp, notes);
+        out.println("COMPLETED: " + appointmentId + "  consultation " + consultation.getConsultationId());
+    }
+
+    void issueReferral() {
+        String patientId = require("Patient ID: ");
+        String kind = require("Referrer 1) clinic professional, 2) external physician: ");
+        ReferrerRef referrer;
+        if ("1".equals(kind)) {
+            HealthcareProfessional professional = chooseProfessional(false);
+            if (professional == null) {
+                return;
+            }
+            referrer = ReferrerRef.internal(professional.getProfessionalId());
+        } else if ("2".equals(kind)) {
+            String name = require("External physician name: ");
+            String licence = require("Licence number: ");
+            String organization = ask("Organization (optional): ");
+            referrer = ReferrerRef.external(name, licence, organization);
+        } else {
+            throw new IllegalArgumentException("choose 1 or 2");
+        }
+        String specialtyId = ask("Requested specialty ID (optional): ");
+        String professionalId = ask("Requested professional ID (optional): ");
+        String reason = require("Clinical reason: ");
+        Priority priority = parseEnum(Priority.class, require("Priority (ROUTINE, URGENT, EMERGENT): "));
+        Referral referral = context.getReferralService().issueReferral(patientId, referrer, specialtyId,
+                professionalId, reason, priority);
+        out.println("ISSUED: " + referral.getReferralId());
+    }
+
+    void updateReferralStatus() {
+        String referralId = require("Referral ID: ");
+        ReferralStatus status = parseEnum(ReferralStatus.class,
+                require("New status (COMPLETED or CANCELLED): "));
+        String reason = ask("Status reason (required when cancelling): ");
+        Referral referral = context.getReferralService().updateReferralStatus(referralId, status, reason);
+        out.println("UPDATED: " + referral.getReferralId() + "  " + referral.getStatus());
+    }
+
+    void listReferrals() {
+        String patientId = require("Patient ID: ");
+        String statusText = blankToNull(ask("Referral status filter (ISSUED, COMPLETED, CANCELLED; optional): "));
+        ReferralStatus status = statusText == null ? null : parseEnum(ReferralStatus.class, statusText);
+        List<ReferralSummary> referrals = context.getReferralService().findReferrals(patientId, status);
+        if (referrals.isEmpty()) {
+            out.println("No matching referrals.");
+            return;
+        }
+        for (ReferralSummary referral : referrals) {
+            String destination = referral.getRequestedSpecialty() != null
+                    ? referral.getRequestedSpecialty() : referral.getRequestedProfessional();
+            out.println("  " + referral.getReferralId() + "  " + referral.getStatus() + "  "
+                    + referral.getPriority() + "  " + destination + "  " + referral.getIssuedAt());
+        }
+    }
+
+    void requestWaitlistPlacement() {
+        String patientId = require("Patient ID: ");
+        String serviceId = require("Service ID: ");
+        Priority priority = parseEnum(Priority.class, require("Priority (ROUTINE, URGENT, EMERGENT): "));
+        String professionalId = ask("Preferred professional ID (optional): ");
+        String specialtyId = ask("Preferred specialty ID (optional): ");
+        String start = ask("Preferred start date (yyyy-MM-dd, optional): ");
+        String end = ask("Preferred end date (yyyy-MM-dd, optional): ");
+        var entry = context.getWaitlistService().requestWaitlistPlacement(patientId, serviceId, priority,
+                blankToNull(professionalId), blankToNull(specialtyId), parseOptionalDate(start), parseOptionalDate(end));
+        out.println("WAITLISTED: " + entry.getWaitlistEntryId());
+    }
+
+    void changeWaitlistPriority() {
+        String entryId = require("Waitlist entry ID: ");
+        Priority priority = parseEnum(Priority.class, require("New priority: "));
+        context.getWaitlistService().changeWaitlistPriority(entryId, priority);
+        out.println("UPDATED: " + entryId + "  " + priority);
+    }
+
+    void viewWaitlist() {
+        String serviceId = blankToNull(ask("Service ID filter (optional): "));
+        String professionalId = blankToNull(ask("Professional ID filter (optional): "));
+        String statusText = blankToNull(ask("Status filter (ACTIVE, FULFILLED, REMOVED; optional): "));
+        WaitlistStatus status = statusText == null ? null : parseEnum(WaitlistStatus.class, statusText);
+        printCandidates(context.getWaitlistService().viewWaitlist(serviceId, professionalId, status));
+    }
+
+    void viewEligibleWaitlist() {
+        String appointmentId = require("Cancelled appointment ID: ");
+        printCandidates(context.getWaitlistService().viewEligibleWaitlistedPatients(appointmentId));
+    }
+
+    void recordPhoneOffer() {
+        String entryId = require("Waitlist entry ID: ");
+        String appointmentId = require("Cancelled appointment ID offered: ");
+        OfferOutcome outcome = parseEnum(OfferOutcome.class,
+                require("Outcome (ACCEPTED, DECLINED, NO_ANSWER): "));
+        context.getWaitlistService().recordPhoneOffer(entryId, appointmentId, outcome);
+        out.println("RECORDED: " + outcome);
+    }
+
+    void removeWaitlistEntry() {
+        String entryId = require("Declined waitlist entry ID: ");
+        context.getWaitlistService().removeWaitlistEntry(entryId);
+        out.println("REMOVED: " + entryId);
+    }
+
+    private void printCandidates(List<WaitlistCandidate> candidates) {
+        if (candidates.isEmpty()) {
+            out.println("No matching waitlist candidates.");
+            return;
+        }
+        for (WaitlistCandidate candidate : candidates) {
+            out.println("  " + candidate.getWaitlistEntryId() + "  " + candidate.getPatientName() + "  "
+                    + candidate.getPhoneNumber() + "  " + candidate.getPriority());
+        }
+    }
+
+    private static boolean parseBoolean(String value) {
+        if ("Y".equalsIgnoreCase(value) || "YES".equalsIgnoreCase(value)) {
+            return true;
+        }
+        if ("N".equalsIgnoreCase(value) || "NO".equalsIgnoreCase(value)) {
+            return false;
+        }
+        throw new IllegalArgumentException("enter Y or N");
+    }
+
+    private static LocalDate parseOptionalDate(String value) {
+        return value == null || value.isBlank() ? null : LocalDate.parse(value);
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private static <T extends Enum<T>> T parseEnum(Class<T> type, String value) {
+        try {
+            return Enum.valueOf(type, value.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException exception) {
+            throw new IllegalArgumentException("invalid " + type.getSimpleName() + ": " + value);
+        }
     }
 
     void rescheduleAppointment() {

@@ -13,7 +13,12 @@ import calendar.IcsCalendarGateway;
 import calendar.ReferralTypeLookup;
 import csv.AvailabilityCsvExporter;
 import csv.AvailabilityCsvImporter;
+import consultation.ClinicalRecordRepository;
+import consultation.ConsultationService;
 import persistence.SqliteDatabase;
+import referral.Referral;
+import referral.ReferralRepository;
+import referral.ReferralService;
 import resource.Equipment;
 import resource.HumanResourceRole;
 import resource.Resource;
@@ -21,6 +26,9 @@ import resource.ResourceAllocationRepository;
 import resource.ResourceAllocationService;
 import resource.ResourceRepository;
 import resource.Room;
+import waitlist.CancellationService;
+import waitlist.WaitlistRepository;
+import waitlist.WaitlistService;
 
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -44,8 +52,13 @@ public class AppContext implements AutoCloseable {
     private final ResourceAllocationRepository allocations;
     private final ResourceAllocationService resourceService;
     private final CalendarExportService calendarExport;
-    /** Referral type = requested specialty; wired to the referral module (C3) when it is integrated. */
-    private final ReferralTypeLookup referralTypes = referralId -> null;
+    private final ClinicalRecordRepository clinicalRecords;
+    private final ConsultationService consultationService;
+    private final ReferralRepository referrals;
+    private final ReferralService referralService;
+    private final WaitlistRepository waitlist;
+    private final WaitlistService waitlistService;
+    private final CancellationService cancellationService;
 
     /** we wanna keep the in-memory setup used by the existing focused examples and tests */
     public AppContext() {
@@ -65,15 +78,28 @@ public class AppContext implements AutoCloseable {
         services = new ServiceCatalog(connection);
         slots = new AvailabilityRepository(connection);
         appointments = new AppointmentRepository(connection, patients);
-        catalog = new InMemoryBookingCatalog(professionals, services);
+        referrals = new ReferralRepository(connection, patients, professionals, services);
+        catalog = new InMemoryBookingCatalog(professionals, services, referrals);
         availabilityService = new AvailabilityService(professionals, slots, catalog);
         resources = new ResourceRepository(connection);
         allocations = new ResourceAllocationRepository(connection, appointments, resources);
         resourceService = new ResourceAllocationService(resources, allocations);
         bookingService = new BookingService(patients, appointments, availabilityService, catalog, new BookingAuditLog(),
                 resourceService);
+        clinicalRecords = new ClinicalRecordRepository(connection, patients);
+        consultationService = new ConsultationService(appointments, professionals, clinicalRecords, connection,
+                Clock.systemDefaultZone());
+        referralService = new ReferralService(patients, professionals, services, referrals);
+        waitlist = new WaitlistRepository(connection, patients, professionals, services, appointments);
+        waitlistService = new WaitlistService(waitlist, appointments, patients, professionals, services, referrals);
+        cancellationService = new CancellationService(bookingService, waitlistService);
         importer = new AvailabilityCsvImporter(availabilityService, professionals, services);
         exporter = new AvailabilityCsvExporter(slots, professionals);
+        ReferralTypeLookup referralTypes = referralId -> {
+            Referral referral = referrals.findById(referralId);
+            return referral == null || referral.getRequestedSpecialty() == null
+                    ? null : referral.getRequestedSpecialty().getName();
+        };
         calendarExport = new CalendarExportService(appointments, patients, professionals, catalog, referralTypes,
                 new IcsCalendarGateway(), Clock.systemDefaultZone());
     }
@@ -141,6 +167,13 @@ public class AppContext implements AutoCloseable {
     public InMemoryBookingCatalog getCatalog() { return catalog; }
     public ResourceAllocationService getResourceService() { return resourceService; }
     public CalendarExportService getCalendarExport() { return calendarExport; }
+    public ClinicalRecordRepository getClinicalRecords() { return clinicalRecords; }
+    public ConsultationService getConsultationService() { return consultationService; }
+    public ReferralRepository getReferrals() { return referrals; }
+    public ReferralService getReferralService() { return referralService; }
+    public WaitlistRepository getWaitlist() { return waitlist; }
+    public WaitlistService getWaitlistService() { return waitlistService; }
+    public CancellationService getCancellationService() { return cancellationService; }
 
     @Override
     public void close() {
