@@ -55,7 +55,7 @@ public class PatientRepository {
             return patients.get(patientId);
         }
         try (PreparedStatement statement = connection.prepareStatement(
-                "SELECT patient_id, first_name, last_name, phone_number, insurance_number, date_of_birthFROM patient WHERE patient_id = ?")) {
+                "SELECT patient_id, first_name, last_name, phone_number, insurance_number, date_of_birth FROM patient WHERE patient_id = ?")) {
             statement.setString(1, patientId);
             try (ResultSet result = statement.executeQuery()) {
                 return result.next() ? readPatient(result) : null;

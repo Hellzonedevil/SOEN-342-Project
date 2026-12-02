@@ -32,6 +32,10 @@ java -cp "out:target/dependency/*" csv.CsvImportExportTest
 java -cp "out:target/dependency/*" app.ClinicCLITest
 java -cp "out:target/dependency/*" resource.ResourceAllocationTest
 java -cp "out:target/dependency/*" calendar.CalendarExportTest
+java -cp "out:target/dependency/*" app.ConsultationServiceTest
+java -cp "out:target/dependency/*" app.ReferralServiceTest
+java -cp "out:target/dependency/*" app.WaitlistServiceTest
+java -cp "out:target/dependency/*" app.PersistenceTest
 ```
 
 **Quick demo** (menu numbers in brackets): import `data/availability_sample.csv` [4] -> list professionals and services [6] ->
@@ -105,6 +109,14 @@ How it works:
 - Confidentiality: no RAMQ or insurance numbers, dates of birth, phone numbers, clinical reasons or diagnoses. A professional's calendar also leaves out patient names.
 - Gateway pattern: `CalendarExportService` builds `CalendarEvent` value objects and hands them to the `CalendarGateway` interface. `IcsCalendarGateway` is the only class that knows the iCalendar (RFC 5545) format. It writes UTC times, escapes text and folds lines at 75 octets. No extra library is needed; switching to iCal4j would only replace this class.
 - Errors: `INVALID_EXPORT_CRITERIA`, `PROFESSIONAL_NOT_FOUND`, `PATIENT_NOT_FOUND`, `CANNOT_WRITE_FILE`.
+
+## Iteration III – consultations, referrals and waiting lists (Member 2)
+
+- Menu options 11-13 register arrivals, list arrived appointments, and record a consultation. Recording checks the assigned professional and arrival status, saves clinical details, stores optional additional notes, and finalizes the appointment.
+- Menu options 14-15 issue referrals from an internal or external physician and update issued referral status; option 22 lists a patient's referrals. A referral must identify a referring professional and request a specialty or professional. `ReferralRepository.findById()` and `Referral.getRequestedSpecialty()` also support referral-type calendar exports.
+- Menu options 16-21 place and prioritize waitlist entries, list candidates, identify eligible patients after cancellation, record phone-offer outcomes, and remove an entry after a decline. Candidates are ordered by EMERGENT, URGENT, then ROUTINE priority, with earlier requests first within a priority.
+- SQLite stores clinical records and consultations, referrals, waitlist entries, and phone offers alongside appointments. Finalizing an appointment and saving its consultation use one SQLite transaction. Existing appointment databases are migrated for the arrived/completed states and additional-notes field.
+- Payment, invoicing, prescription tracking, and external electronic data transfer remain out of scope; use additional notes for other closing details.
 
 **Quick demo** (menu numbers in brackets):
 1. Import `data/availability_sample.csv` [4].

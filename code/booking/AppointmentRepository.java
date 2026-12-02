@@ -72,7 +72,7 @@ public class AppointmentRepository {
         if (connection != null) {
             String sql = "INSERT INTO appointment "
                     + "(appointment_id, patient_id, professional_id, location_id, service_id, starts_at, ends_at, "
-                    + "referral_id, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                    + "referral_id, status, additional_notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
             try (PreparedStatement statement = connection.prepareStatement(sql)) {
                 statement.setString(1, appointmentId);
                 statement.setString(2, patient.getPatientId());
@@ -83,6 +83,7 @@ public class AppointmentRepository {
                 statement.setString(7, interval.getEndsAt().toString());
                 statement.setString(8, referralId);
                 statement.setString(9, appointment.getStatus());
+                statement.setString(10, appointment.getAdditionalNotes());
                 statement.executeUpdate();
             } catch (SQLException exception) {
                 throw new PersistenceException("Could not save appointment " + appointmentId, exception);
@@ -103,7 +104,7 @@ public class AppointmentRepository {
         if (connection != null) {
             List<Appointment> result = new ArrayList<>();
             String sql = "SELECT appointment_id, patient_id, professional_id, location_id, service_id, starts_at, "
-                    + "ends_at, referral_id, status FROM appointment ORDER BY rowid";
+                    + "ends_at, referral_id, status, additional_notes FROM appointment ORDER BY rowid";
             try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery(sql)) {
                 while (rows.next()) {
                     result.add(readAppointment(rows));
@@ -126,7 +127,7 @@ public class AppointmentRepository {
             return null;
         }
         String sql = "SELECT appointment_id, patient_id, professional_id, location_id, service_id, starts_at, "
-                + "ends_at, referral_id, status FROM appointment WHERE appointment_id = ?";
+                + "ends_at, referral_id, status, additional_notes FROM appointment WHERE appointment_id = ?";
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, appointmentId);
             try (ResultSet row = statement.executeQuery()) {
@@ -173,6 +174,61 @@ public class AppointmentRepository {
         }
     }
 
+    public void markArrived(String appointmentId) {
+        if (connection == null) {
+            Appointment appointment = findById(appointmentId);
+            if (appointment == null) {
+                throw new PersistenceException("Appointment not found: " + appointmentId);
+            }
+            appointment.markArrived();
+            return;
+        }
+        updateStatus(appointmentId, "CONFIRMED", "ARRIVED", null, false);
+    }
+
+    public void finalizeAppointment(String appointmentId, String additionalNotes) {
+        if (connection == null) {
+            Appointment appointment = findById(appointmentId);
+            if (appointment == null) {
+                throw new PersistenceException("Appointment not found: " + appointmentId);
+            }
+            appointment.finalizeAppointment(additionalNotes);
+            return;
+        }
+        updateStatus(appointmentId, "ARRIVED", "COMPLETED", additionalNotes, true);
+    }
+
+    private void updateStatus(String appointmentId, String expectedStatus, String newStatus, String notes,
+            boolean saveNotes) {
+        String sql = saveNotes
+                ? "UPDATE appointment SET status = ?, additional_notes = ? WHERE appointment_id = ? AND status = ?"
+                : "UPDATE appointment SET status = ? WHERE appointment_id = ? AND status = ?";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, newStatus);
+            if (saveNotes) {
+                statement.setString(2, notes);
+                statement.setString(3, appointmentId);
+                statement.setString(4, expectedStatus);
+            } else {
+                statement.setString(2, appointmentId);
+                statement.setString(3, expectedStatus);
+            }
+            if (statement.executeUpdate() != 1) {
+                Appointment appointment = findById(appointmentId);
+                if (appointment == null) {
+                    throw new PersistenceException("Appointment not found: " + appointmentId);
+                }
+                if ("CONFIRMED".equals(expectedStatus)) {
+                    appointment.markArrived();
+                } else {
+                    appointment.finalizeAppointment(notes);
+                }
+            }
+        } catch (SQLException exception) {
+            throw new PersistenceException("Could not update appointment " + appointmentId, exception);
+        }
+    }
+
     private int readNextId() {
         try (Statement statement = connection.createStatement();
                 ResultSet row = statement.executeQuery(
@@ -194,6 +250,6 @@ public class AppointmentRepository {
                 LocalDateTime.parse(row.getString("ends_at")));
         return new Appointment(row.getString("appointment_id"), patient, row.getString("professional_id"),
                 row.getString("location_id"), row.getString("service_id"), interval, row.getString("referral_id"),
-                row.getString("status"));
+                row.getString("status"), row.getString("additional_notes"));
     }
 }
