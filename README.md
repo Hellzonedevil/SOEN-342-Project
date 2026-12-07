@@ -1,13 +1,50 @@
-# SOEN-342-Project
-Team Members: 
-1) Sarvesh Sai Rajesh - 40231819 (Team Lead)
-2) Alex Khoury - 40299086
-3) Nicholas Nguyen - 40317237
+# SOEN 342 – Appointment Tracking System
 
+A command-line clinic appointment system written in Java 17, with data stored in SQLite. Staff can load and manage professionals' availability, book, reschedule and cancel appointments (with room, equipment and nurse allocation), run waiting lists, record consultations, issue referrals, and export appointments to iCalendar (.ics) files.
 
-## How to compile and run (Java 17 or newer)
+## Team
 
-Run the commands from the repository root. The CLI stores its data in `clinic.db` in the current directory. Maven downloads the SQLite JDBC driver declared in `pom.xml`.
+| Member | Student ID | Main areas |
+|---|---|---|
+| Sarvesh Sai Rajesh (team lead) | 40231819 | CSV import/export, CLI and integration, resource allocation, iCalendar export, final class, package and data model diagrams |
+| Alex Khoury | 40299086 | C1 booking (search patients, find slots, book), SQLite persistence, cancel and reschedule, OCL 1–2 |
+| Nicholas Nguyen | 40317237 | Availability (make and search), C2 consultation, C3 referrals, waiting lists, domain model, use case diagram, OCL 3–4 |
+
+## Demo video
+
+**[Watch or download the demo video (6–7 min)]https://drive.google.com/file/d/1mjBKp81cRxW-Wqjcedup_qBUGzBn4J9M/view?usp=sharing**. The link opens without signing in.
+
+## Repository layout
+
+| Folder | Contents |
+|---|---|
+| `artifacts_final/` | **Final, up-to-date versions of all artifacts** (graded): use cases and use case diagram, domain model, SSDs, operation contracts, interaction diagrams, class diagram, package diagram, system data model, OCL constraints |
+| `code/` | Java source, one package per module (see below) |
+| `test/` | Test programs (plain `main` methods, no framework needed) |
+| `data/` | Sample CSV files for the availability import |
+| `archives/` | Earlier iteration deliverables (Iterations 1–3) and older working copies of diagrams, kept for reference only |
+
+## Requirements
+
+- Java 17 or newer (`java -version`)
+- The SQLite JDBC driver declared in `pom.xml`. Download it with Maven (`mvn dependency:copy-dependencies`), or without Maven:
+  - Windows: `curl.exe -L --create-dirs -o target\dependency\sqlite-jdbc-3.49.1.0.jar https://repo1.maven.org/maven2/org/xerial/sqlite-jdbc/3.49.1.0/sqlite-jdbc-3.49.1.0.jar`
+  - macOS / Linux: `curl -L --create-dirs -o target/dependency/sqlite-jdbc-3.49.1.0.jar https://repo1.maven.org/maven2/org/xerial/sqlite-jdbc/3.49.1.0/sqlite-jdbc-3.49.1.0.jar`
+
+## Build and run
+
+Run every command from the repository root. The app creates `clinic.db` in the current folder. Delete that file to start from an empty system.
+
+**Windows PowerShell**
+```powershell
+mvn dependency:copy-dependencies
+javac -encoding UTF-8 -cp "target/dependency/*" -d out (Get-ChildItem -Recurse code,test -Filter *.java).FullName
+java -cp "out;target/dependency/*" app.ClinicCLI
+```
+If accented names (Émilie, Côté) look garbled, run this once in the same window before starting the app:
+```powershell
+$OutputEncoding = [Console]::InputEncoding = [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding
+```
 
 **macOS / Linux / Git Bash**
 ```sh
@@ -16,16 +53,9 @@ javac -encoding UTF-8 -cp "target/dependency/*" -d out $(find code test -name "*
 java -cp "out:target/dependency/*" app.ClinicCLI
 ```
 
-**Windows PowerShell**
-```powershell
-mvn dependency:copy-dependencies
-javac -encoding UTF-8 -cp "target/dependency/*" -d out (Get-ChildItem -Recurse code,test -Filter *.java).FullName
-java -cp "out;target/dependency/*" app.ClinicCLI
-```
+## Tests
 
-For an in-memory setup, instantiate `new AppContext()` as the existing examples do.
-
-**Existing test programs** (run after compiling):
+After compiling, run each test program (on Windows use `;` instead of `:` in the classpath). Each one prints `... passed!`.
 ```sh
 java -cp "out:target/dependency/*" booking.AvailabilityServiceTest
 java -cp "out:target/dependency/*" csv.CsvImportExportTest
@@ -38,89 +68,61 @@ java -cp "out:target/dependency/*" app.WaitlistServiceTest
 java -cp "out:target/dependency/*" app.PersistenceTest
 ```
 
-**Quick demo** (menu numbers in brackets): import `data/availability_sample.csv` [4] -> list professionals and services [6] ->
-search availability for `PRO-1`, `SRV-1`, 2026-11-02 [2] -> book patient "Lavoie" at `2026-11-02 09:00` [3] ->
-cancel [7] or reschedule [8] an appointment -> export availability to a file [5].
-`data/availability_with_errors.csv` shows how bad rows are rejected by line number.
+## Features (menu options)
 
-Here's my module (as member 1 from our task division) with the 3 C1 entry points in BookingService:
-1. `searchPatients(criteria)` - filters by the identifying criteria that we documented in Iteration 1
-2. `findAvailableSlots(professionalId, serviceId, interval)` - delegates to Member 2's availability module and excludes already booked appointments
-3. `bookAppointment(patientId, professionalId, serviceId, startsAt, referralId)` - (no `endsAt`: the end time is `startsAt` + the service duration, per the Iteration 1 feedback) validates the references, rechecks the selected interval, checks required referrals, creates a `CONFIRMED` appointment and records a minimal booking audit event.
-
-The same service supports cancellation and rescheduling; rescheduling rechecks the current schedule and overlapping bookings.
-
-
-The CLI's `AppContext` uses SQLite to persist patients, professionals, specialties, services, availability schedules, and appointments. The no-argument `AppContext` remains in-memory for the existing examples and tests.
-
-The availability module is implemented by `AvailabilityService`, `AvailabilityRule`,
-`RepetitionRule`, `AvailabilitySlot`, and `AvailabilityRepository`. Recurring weekly and monthly
-rules create professional schedule intervals. The CLI persists these schedules in SQLite. The service uses a `ServiceDurationProvider`
-adapter to obtain appointment lengths from the shared service catalog while the integrated booking service
-continues to filter candidates that conflict with existing appointments.
-
-When it comes to member 3 (CSV import/export, CLI and integration):
-- `csv` package: `AvailabilityCsvImporter.importAvailability(path)` and `AvailabilityCsvExporter.exportAvailability(path)`.
-  The columns are the ones from the sample in the Iteration 2 instructions:
-  `First Name,Last Name,Title,Specialty,Date,Start,End` (dates `yyyy-MM-dd`, times `HH:mm`).
-  A missing file (`FILE_NOT_FOUND`) or wrong header (`INVALID_CSV_HEADER`) imports nothing; a bad row is skipped and
-  reported by line number while the valid rows are imported. Exported files use the same columns, so they import back
-  unchanged. Files are read as UTF-8 (accented names such as Amélie or Côté), with a Windows-1252 fallback for Excel files.
-- `app` package: `ClinicCLI` (menu), `AppContext` (creates and wires every object), `InMemoryBookingCatalog`
-  (implements `BookingCatalog`, which now also provides service durations as a `ServiceDurationProvider`),
-  `ServiceCatalog` and `Service`.
-- The system starts with no availability (load it with the CSV import or "Make availability"). A few demo patients and
-  services are added at start-up because patient registration and service management are not part of this PoC.
-- Small integration changes in `booking`: `bookAppointment` no longer takes `endsAt`, `BookingCatalog` lost
-  `locationExists` and extends `ServiceDurationProvider`, and `HealthcareProfessional` has an optional `Specialty`
-  so the CSV specialty column survives an import/export round trip.
-
-## Iteration III – resource allocation and iCalendar export (Member 3)
-
-**Resource allocation (`resource` package).** The clinic uses a predefined list of resources, seeded by `AppContext.seedDemoData()`:
-
-| Resource | Type | Capacity |
+| Option | Feature | Use case |
 |---|---|---|
-| RES-1 Examination room 1 | Room | 1 |
-| RES-2 Procedure room | Room | 1 |
-| RES-3 ECG machine | Equipment | 1 |
-| RES-4 Portable X-ray unit | Equipment | 1 |
-| RES-5 Nurse | Human resource role (not a named person) | 2 at the same time |
+| 1 | Make availability (weekly or monthly repetition) | N3 |
+| 2 | Search availability for a professional and service | N16 |
+| 3 | Book appointment (patient search, slot recheck, referral check, resource allocation) | C1, N2, R1 |
+| 4 | Import availability from CSV (bad rows rejected by line number) | N17 |
+| 5 | Export availability to CSV | N18 |
+| 6 | List professionals and services | – |
+| 7 | Cancel appointment (frees resources, lists eligible waitlisted patients) | N7, W3 |
+| 8 | Reschedule appointment (rechecks schedule, bookings and resources) | N6 |
+| 9 | Export appointments to an .ics calendar file, by professional, patient or referral type | N19 |
+| 10 | List resources, service requirements and allocations | R1 |
+| 11 | Register patient arrival | N5 |
+| 12 | List arrived appointments | C2 |
+| 13 | Record consultation | C2 |
+| 14 | Issue referral (clinic professional or external physician) | C3 |
+| 15 | Update referral status | N14 |
+| 16 | Request waitlist placement | W1 |
+| 17 | Change waitlist priority | W2 |
+| 18 | View waitlist candidates | W7 |
+| 19 | View eligible patients after a cancellation | W3 |
+| 20 | Record phone offer outcome | W4, W5 |
+| 21 | Remove a declined waitlist entry | W6 |
+| 22 | List a patient's referrals | N15 |
 
-Some services require resources:
-- `SRV-2` Cardiology consultation needs the ECG machine x1 and a Nurse x1.
-- `SRV-3` Orthopedic assessment needs the X-ray unit x1.
-- `SRV-5` Minor procedure (45 min) needs the Procedure room x1 and a Nurse x2.
+**Quick try:** import `data/availability_sample.csv` [4], then book patient "Lavoie" with `PRO-2`, `SRV-2` at `2026-11-02 10:00` [3]. The confirmation lists the ECG machine and nurse it allocated. Then export Lavoie's calendar from `2026-11-01` [9, then 2].
 
-How it works:
-- `BookingService` asks the `ResourcePort` interface (implemented by `ResourceAllocationService`) whether every required resource is free. It does this after the schedule and the professional's own bookings are checked. A busy resource gives `RESOURCE_UNAVAILABLE` and nothing is created. Otherwise the resources are allocated to the new appointment.
-- Rescheduling re-checks the resources and ignores the appointment's own allocations. Cancelling frees them; the allocation rows are kept as history.
-- Searching for available times (`findAvailableSlots`) leaves out times when a required resource is full.
-- Intervals are half-open, so 09:00-09:30 and 09:30-10:00 do not overlap (OCL constraints 5 and 6 in `artifacts/OCL`).
-- Persistence uses three SQLite tables, created in `SqliteDatabase`:
-  - `resource`: Single Table Inheritance for Room, Equipment and HumanResourceRole
-  - `resource_requirement`
-  - `resource_allocation`
+## Demo data
 
-**iCalendar export (`calendar` package).** Menu option 9 exports booked appointments to an `.ics` file that Google Calendar, Apple Calendar or Outlook can import.
-- Selection: by professional, by patient, or by referral type (the specialty the referral requests).
-- Dates: appointments from today, or from a start date you give.
-- Cancelled appointments are never exported.
-- Confidentiality: no RAMQ or insurance numbers, dates of birth, phone numbers, clinical reasons or diagnoses. A professional's calendar also leaves out patient names.
-- Gateway pattern: `CalendarExportService` builds `CalendarEvent` value objects and hands them to the `CalendarGateway` interface. `IcsCalendarGateway` is the only class that knows the iCalendar (RFC 5545) format. It writes UTC times, escapes text and folds lines at 75 octets. No extra library is needed; switching to iCal4j would only replace this class.
-- Errors: `INVALID_EXPORT_CRITERIA`, `PROFESSIONAL_NOT_FOUND`, `PATIENT_NOT_FOUND`, `CANNOT_WRITE_FILE`.
+Loaded at start-up because patient registration and service management are outside this project's scope. Professionals come from the CSV import or option 1.
 
-## Iteration III – consultations, referrals and waiting lists (Member 2)
+| Patients | Services | Resources |
+|---|---|---|
+| PAT-1 Émilie Lavoie (514-555-0101) | SRV-1 General consultation, 30 min | RES-1 Examination room 1 (room) |
+| PAT-2 Olivier Côté (514-555-0102) | SRV-2 Cardiology consultation, 60 min: ECG machine + 1 nurse | RES-2 Procedure room (room) |
+| PAT-3 Fatima Benali (438-555-0103) | SRV-3 Orthopedic assessment, 45 min: X-ray unit | RES-3 ECG machine (equipment, 1) |
+| | SRV-4 Specialist consultation, 30 min, referral required | RES-4 Portable X-ray unit (equipment, 1) |
+| | SRV-5 Minor procedure, 45 min: procedure room + 2 nurses | RES-5 Nurse (staff role, 2 at a time) |
 
-- Menu options 11-13 register arrivals, list arrived appointments, and record a consultation. Recording checks the assigned professional and arrival status, saves clinical details, stores optional additional notes, and finalizes the appointment.
-- Menu options 14-15 issue referrals from an internal or external physician and update issued referral status; option 22 lists a patient's referrals. A referral must identify a referring professional and request a specialty or professional. `ReferralRepository.findById()` and `Referral.getRequestedSpecialty()` also support referral-type calendar exports.
-- Menu options 16-21 place and prioritize waitlist entries, list candidates, identify eligible patients after cancellation, record phone-offer outcomes, and remove an entry after a decline. Candidates are ordered by EMERGENT, URGENT, then ROUTINE priority, with earlier requests first within a priority.
-- SQLite stores clinical records and consultations, referrals, waitlist entries, and phone offers alongside appointments. Finalizing an appointment and saving its consultation use one SQLite transaction. Existing appointment databases are migrated for the arrived/completed states and additional-notes field.
-- Payment, invoicing, prescription tracking, and external electronic data transfer remain out of scope; use additional notes for other closing details.
+## Design notes
 
-**Quick demo** (menu numbers in brackets):
-1. Import `data/availability_sample.csv` [4].
-2. Book "Lavoie" with `PRO-2` (Dr. Marc Bouchard), `SRV-2`, `2026-11-02 10:00` [3]. The confirmation lists the allocated ECG machine and Nurse.
-3. List resources and allocations [10].
-4. Export `PRO-2`'s calendar from `2026-11-01` to `marc.ics` [9, then 1]. Then export Lavoie's own calendar [9, then 2] and compare: only the patient's calendar shows her name.
+- **Packages:** `app` (CLI and wiring), `booking`, `csv`, `resource`, `calendar`, `consultation`, `referral`, `waitlist`, `persistence`. See the package diagram in `artifacts_final/Package diagram`.
+- **Controllers (GRASP):** `BookingService`, `AvailabilityService`, `ConsultationService`, `ReferralService`, `WaitlistService` and `CalendarExportService` receive the system operations from the CLI.
+- **Separated Interface:** `BookingService` reaches the resource module only through `ResourcePort`, implemented by `ResourceAllocationService`.
+- **Gateway:** `IcsCalendarGateway`, behind the `CalendarGateway` interface, is the only class that knows the iCalendar (RFC 5545) format.
+- **Persistence:** SQLite through JDBC. Room, Equipment and HumanResourceRole share one `resource` table (Single Table Inheritance). Saving a consultation and finalizing its appointment happen in one transaction.
+- **OCL:** no double booking of a professional or a resource, using half-open intervals (09:00–09:30 and 09:30–10:00 don't overlap). See `artifacts_final/OCL`.
+- **Confidentiality:** calendar exports never include insurance numbers, dates of birth, phone numbers or clinical details, and a professional's calendar leaves out patient names.
 
+## Error codes shown by the CLI
+
+`SLOT_UNAVAILABLE`, `RESOURCE_UNAVAILABLE`, `APPOINTMENT_NOT_FOUND`, `PATIENT_NOT_FOUND`, `PROFESSIONAL_NOT_FOUND`, `INVALID_BOOKING_DATA`, `FILE_NOT_FOUND`, `INVALID_CSV_HEADER`, `INVALID_EXPORT_CRITERIA`, `CANNOT_WRITE_FILE`, `INVALID_WAITLIST_DATA`, `WAITLIST_ENTRY_NOT_DECLINED`, `INVALID_REFERRAL_DATA`, `REFERRAL_NOT_FOUND`, `REFERRAL_NOT_UPDATABLE`, and `INVALID_INPUT` for badly formatted dates or times.
+
+## Out of scope
+
+Payments, invoicing, prescription tracking and external electronic data transfer.
